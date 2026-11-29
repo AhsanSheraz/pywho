@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
 from pywho.formatter import format_report
 from pywho.inspector import EnvironmentReport, VenvInfo, inspect_environment
 
@@ -33,6 +35,14 @@ class TestFormatter:
         output = format_report(report)
         assert isinstance(output, str)
         assert len(output) > 100
+
+    def test_colored_report_keeps_its_own_color_codes(self) -> None:
+        # Printed values are cleaned of control characters; pywho's own codes must stay.
+        report = inspect_environment(include_packages=False, include_pip=False)
+        with patch("pywho._terminal.supports_color", return_value=True):
+            output = format_report(report)
+        assert "\x1b[32m" in output
+        assert "\\x1b" not in output
 
 
 class TestFormatterVenvBranches:

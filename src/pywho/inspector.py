@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import contextlib
 import os
-import platform
 import site
 import struct
-import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from pywho._metadata import read_headers
+from pywho._paths import same_path
 
 
 @dataclass(frozen=True)
@@ -66,6 +67,8 @@ class EnvironmentReport:
 
     # Installed packages (top-level only for speed)
     packages: list[PackageInfo] = field(default_factory=list)
+    # False when the package list was skipped; an empty list alone cannot say that
+    packages_listed: bool = True
 
     def to_dict(self) -> dict[str, object]:
         """Serialize to a plain dictionary for JSON output."""
@@ -103,76 +106,42 @@ class EnvironmentReport:
                 {"name": p.name, "version": p.version, "location": p.location}
                 for p in self.packages
             ],
+            "packages_listed": self.packages_listed,
         }
 
 
 def _detect_venv() -> VenvInfo:
     """Detect virtual environment type and details."""
-    # Standard venv / virtualenv: prefix != base_prefix
-    in_venv = sys.prefix != sys.base_prefix
-
-    # Check for conda
-    if os.environ.get("CONDA_DEFAULT_ENV"):
-        return VenvInfo(
-            is_active=True,
-            type="conda",
-            path=os.environ.get("CONDA_PREFIX"),
-            prompt=os.environ.get("CONDA_DEFAULT_ENV"),
-        )
-
-    # Check for pipenv
-    if os.environ.get("PIPENV_ACTIVE") == "1":
-        return VenvInfo(
-            is_active=True,
-            type="pipenv",
-            path=sys.prefix,
-            prompt=Path(sys.prefix).name,
-        )
-
-    if not in_venv:
+    if sys.prefix == sys.base_prefix:
+        # A conda environment is a full Python install marked by a conda-meta folder.
+        # CONDA_DEFAULT_ENV alone proves nothing: it stays set while another Python runs.
+        if (Path(sys.prefix) / "conda-meta").is_dir():
+            name = Path(sys.prefix).name
+            if same_path(os.environ.get("CONDA_PREFIX"), sys.prefix):
+                name = os.environ.get("CONDA_DEFAULT_ENV") or name
+            return VenvInfo(is_active=True, type="conda", path=sys.prefix, prompt=name)
         return VenvInfo(is_active=False, type="none", path=None, prompt=None)
 
     venv_path = sys.prefix
     venv_type = "venv"
     prompt = Path(venv_path).name
 
-    # Distinguish venv from virtualenv
-    # virtualenv creates an orig-prefix.txt file:
-    #   Unix:    lib/pythonX.Y/orig-prefix.txt
-    #   Windows: Lib/orig-prefix.txt (no pythonX.Y subdirectory)
-    if sys.platform == "win32":
-        orig_prefix_file = Path(venv_path) / "Lib" / "orig-prefix.txt"
-    else:
-        orig_prefix_file = (
-            Path(venv_path)
-            / "lib"
-            / f"python{sys.version_info.major}.{sys.version_info.minor}"
-            / "orig-prefix.txt"
-        )
-    if orig_prefix_file.exists():
-        venv_type = "virtualenv"
+    # pyvenv.cfg names the tool that made the venv: uv writes "uv = <version>",
+    # virtualenv 20+ writes "virtualenv = <version>".
+    with contextlib.suppress(OSError):
+        cfg_text = (Path(venv_path) / "pyvenv.cfg").read_text(encoding="utf-8", errors="replace")
+        for line in cfg_text.splitlines():
+            key, _, value = line.partition("=")
+            key, value = key.strip(), value.strip().strip("'\"")
+            if key in ("uv", "virtualenv"):
+                venv_type = key
+            elif key == "prompt" and value:
+                prompt = value
 
-    # Check for uv-created venvs (uv leaves a pyvenv.cfg with uv = ...)
-    pyvenv_cfg = Path(venv_path) / "pyvenv.cfg"
-    if pyvenv_cfg.exists():
-        try:
-            cfg_text = pyvenv_cfg.read_text(encoding="utf-8")
-            if "uv = " in cfg_text or "uv=" in cfg_text:
-                venv_type = "uv"
-            # Read prompt from pyvenv.cfg if available
-            for line in cfg_text.splitlines():
-                if line.startswith("prompt"):
-                    _, _, value = line.partition("=")
-                    value = value.strip().strip("'\"")
-                    if value:
-                        prompt = value
-                    break
-        except OSError:
-            pass
-
-    # Check for Poetry (look for poetry.lock near the venv)
-    # Poetry venvs are typically in {cache}/virtualenvs/ or .venv/
-    if os.environ.get("POETRY_ACTIVE") == "1":
+    # pipenv and poetry set a marker in the shell they spawn for their venv.
+    if os.environ.get("PIPENV_ACTIVE") == "1":
+        venv_type = "pipenv"
+    elif os.environ.get("POETRY_ACTIVE") == "1":
         venv_type = "poetry"
 
     return VenvInfo(
@@ -195,67 +164,53 @@ def _get_site_packages() -> list[str]:
 
 
 def _detect_package_manager(venv_type: str) -> str:
-    """Best-effort guess at the tool managing this environment.
+    """Best-effort guess at the tool managing this environment."""
+    if venv_type in ("conda", "pipenv", "poetry", "uv"):
+        return venv_type
 
-    Reuses the already-detected *venv_type* to avoid re-reading pyvenv.cfg.
-    """
-    if os.environ.get("CONDA_DEFAULT_ENV"):
-        return "conda"
-    if os.environ.get("PIPENV_ACTIVE") == "1":
-        return "pipenv"
-    if os.environ.get("POETRY_ACTIVE") == "1":
-        return "poetry"
-    if venv_type == "uv":
-        return "uv"
-
-    # Check if pyenv is managing the interpreter
-    if "pyenv" in sys.executable:
+    # pyenv keeps its interpreters under a ".pyenv" (Windows: "pyenv-win") folder
+    if {".pyenv", "pyenv", "pyenv-win"} & set(Path(sys.executable).parts):
         return "pyenv"
 
     return "pip"
 
 
 def _get_pip_version() -> str | None:
-    """Get installed pip version without importing it."""
-    try:
-        result = subprocess.run(
-            [sys.executable, "-m", "pip", "--version"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-        if result.returncode == 0:
-            # "pip 24.0 from /path/to/pip (python 3.12)"
-            parts = result.stdout.strip().split()
-            if len(parts) >= 2:
-                return parts[1]
-    except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
-        pass
+    """Version of the pip installed for this interpreter, read from its metadata."""
+    # Slow to import, so it is loaded only by the functions that need it: trace, scan
+    # and diff then start without paying for it.
+    import importlib.metadata
+
+    # The first folder that states a version wins. A pip-*.dist-info left without
+    # metadata by a failed upgrade is passed over instead of hiding the working pip.
+    for dist in importlib.metadata.distributions(name="pip"):
+        version = read_headers(dist).get("version")
+        if version:
+            return version[0]
     return None
 
 
 def _get_installed_packages() -> list[PackageInfo]:
     """List installed packages using importlib.metadata."""
-    try:
-        from importlib.metadata import distributions
+    import importlib.metadata
 
+    try:
         packages: list[PackageInfo] = []
         seen = set()
-        for dist in distributions():
-            name = dist.metadata["Name"]
-            if name in seen:
+        for dist in importlib.metadata.distributions():
+            headers = read_headers(dist)
+            # A failed uninstall can leave a *.dist-info folder with no metadata in it.
+            if "name" not in headers or headers["name"][0] in seen:
                 continue
+            name = headers["name"][0]
             seen.add(name)
-            version = dist.metadata["Version"] or "unknown"
-            if hasattr(dist, "locate_file"):
-                location = str(dist.locate_file("").parent)
-            else:
-                location = "unknown"
+            version = headers.get("version", ["unknown"])[0]
+            location = str(dist.locate_file(""))
             packages.append(PackageInfo(name=name, version=version, location=location))
 
         packages.sort(key=lambda p: p.name.lower())
         return packages
-    except (ImportError, StopIteration, OSError):
+    except OSError:
         return []
 
 
@@ -272,6 +227,8 @@ def inspect_environment(
     Returns:
         EnvironmentReport with all environment details.
     """
+    import platform  # only this report needs it
+
     venv = _detect_venv()
     # Extract build info: "3.11.15 (main, Mar 3 2026, 15:47:15)" -> "main, Mar 3 2026, 15:47:15"
     build_info = ""
@@ -300,4 +257,5 @@ def inspect_environment(
         package_manager=_detect_package_manager(venv.type),
         pip_version=_get_pip_version() if include_pip else None,
         packages=_get_installed_packages() if include_packages else [],
+        packages_listed=include_packages,
     )

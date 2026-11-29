@@ -8,7 +8,7 @@ Thanks for your interest in contributing! Here's how to get started.
 git clone https://github.com/YOUR_USERNAME/pywho.git
 cd pywho
 uv venv && source .venv/bin/activate  # Windows: .venv\Scripts\activate
-uv pip install -e ".[dev]"
+uv pip install -e ".[dev]" pre-commit
 pre-commit install
 ```
 

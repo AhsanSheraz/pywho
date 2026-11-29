@@ -1,4 +1,4 @@
-target-version = "py39"
+target-version = "py310"
 line-length = 100
 
 [lint]
@@ -14,9 +14,12 @@ select = [
     "TCH",  # flake8-type-checking
     "RUF",  # ruff-specific rules
 ]
-ignore = [
-    "UP007",  # Use X | Y for union types (need 3.9 compat)
-]
+
+[lint.per-file-ignores]
+# Run by other interpreters for `pywho --python`; it must still parse on old Pythons.
+"src/pywho/_bootstrap.py" = ["UP"]
+# Fixes sys.path for `python -m pywho` before the package imports anything else.
+"src/pywho/__init__.py" = ["E402"]
 
 [lint.isort]
 known-first-party = ["pywho"]

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pywho"
-version = "0.3.4"
+dynamic = ["version"]
 description = "Debugging painkiller for Python developers - One command to explain your Python environment, trace imports, and detect shadows"
 readme = "README.md"
 license = "MIT"
@@ -45,6 +45,9 @@ Issues = "https://github.com/AhsanSheraz/pywho/issues"
 Documentation = "https://pywho.readthedocs.io/"
 Changelog = "https://github.com/AhsanSheraz/pywho/blob/main/CHANGELOG.md"
 
+[tool.hatch.version]
+path = "src/pywho/__init__.py"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/pywho"]
 
@@ -65,23 +68,3 @@ testpaths = ["tests"]
 [tool.mypy]
 python_version = "3.10"
 strict = true
-
-[tool.ruff]
-target-version = "py310"
-line-length = 100
-src = ["src", "tests"]
-
-[tool.ruff.lint]
-select = [
-    "E",   # pycodestyle errors
-    "W",   # pycodestyle warnings
-    "F",   # pyflakes
-    "I",   # isort
-    "UP",  # pyupgrade
-    "B",   # flake8-bugbear
-    "SIM", # flake8-simplify
-    "TCH", # flake8-type-checking
-]
-
-[tool.ruff.lint.isort]
-known-first-party = ["pywho"]

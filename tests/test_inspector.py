@@ -5,10 +5,9 @@ from __future__ import annotations
 import os
 import platform
 import site
-import subprocess
 import sys
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -23,6 +22,25 @@ from pywho.inspector import (
     _get_site_packages,
     inspect_environment,
 )
+
+_ENV_MARKERS = ("CONDA_DEFAULT_ENV", "CONDA_PREFIX", "PIPENV_ACTIVE", "POETRY_ACTIVE")
+
+
+def _detect(prefix: Path | str, base_prefix: Path | str, **env: str) -> VenvInfo:
+    """Run _detect_venv as if Python lived in *prefix*, with only *env* tool markers set."""
+    clean = {k: v for k, v in os.environ.items() if k not in _ENV_MARKERS}
+    with (
+        patch.dict(os.environ, {**clean, **env}, clear=True),
+        patch.object(sys, "prefix", str(prefix)),
+        patch.object(sys, "base_prefix", str(base_prefix)),
+    ):
+        return _detect_venv()
+
+
+def _make_venv(path: Path, cfg: str = "home = /usr/bin\n") -> Path:
+    path.mkdir(parents=True)
+    (path / "pyvenv.cfg").write_text(cfg)
+    return path
 
 
 class TestInspectEnvironment:
@@ -79,9 +97,19 @@ class TestInspectEnvironment:
         report = inspect_environment(include_packages=False)
         assert report.packages == []
 
+    @pytest.mark.parametrize("include", [True, False])
+    def test_snapshot_records_whether_packages_were_listed(self, include: bool) -> None:
+        # Lets `pywho diff` tell "nothing installed" from "not collected".
+        report = inspect_environment(include_packages=include, include_pip=False)
+        assert report.to_dict()["packages_listed"] is include
+
     def test_packages_included_by_default(self) -> None:
         report = inspect_environment()
         assert len(report.packages) > 0
+
+    def test_pip_version_skipped_when_not_requested(self) -> None:
+        report = inspect_environment(include_packages=False, include_pip=False)
+        assert report.pip_version is None
 
 
 class TestVenvDetection:
@@ -96,182 +124,79 @@ class TestVenvDetection:
         venv = _detect_venv()
         assert venv.type in ("venv", "virtualenv", "conda", "poetry", "pipenv", "uv", "none")
 
-    def test_venv_active_when_prefix_differs(self) -> None:
-        venv = _detect_venv()
-        if sys.prefix != sys.base_prefix:
-            assert venv.is_active is True
-        else:
-            if not os.environ.get("CONDA_DEFAULT_ENV"):
-                assert venv.is_active is False
+    def test_no_venv_when_prefix_equals_base(self, tmp_path: Path) -> None:
+        venv = _detect(tmp_path, tmp_path)
+        assert venv == VenvInfo(is_active=False, type="none", path=None, prompt=None)
 
-    def test_conda_detection(self) -> None:
-        with patch.dict(os.environ, {"CONDA_DEFAULT_ENV": "base", "CONDA_PREFIX": "/opt/conda"}):
-            venv = _detect_venv()
-            assert venv.type == "conda"
-            assert venv.is_active is True
-            assert venv.path == "/opt/conda"
+    def test_plain_venv(self, tmp_path: Path) -> None:
+        fake = _make_venv(tmp_path / "myenv")
+        venv = _detect(fake, "/usr")
+        assert venv == VenvInfo(is_active=True, type="venv", path=str(fake), prompt="myenv")
 
-    def test_pipenv_detection(self) -> None:
-        with patch.dict(os.environ, {"PIPENV_ACTIVE": "1"}, clear=False):
-            venv = _detect_venv()
-            assert venv.type == "pipenv"
-            assert venv.is_active is True
+    def test_conda_environment(self, tmp_path: Path) -> None:
+        (tmp_path / "conda-meta").mkdir()
+        venv = _detect(tmp_path, tmp_path, CONDA_DEFAULT_ENV="base", CONDA_PREFIX=str(tmp_path))
+        assert venv == VenvInfo(is_active=True, type="conda", path=str(tmp_path), prompt="base")
 
-    def test_no_venv_when_prefix_equals_base(self) -> None:
-        env_clean = {
-            k: v
-            for k, v in os.environ.items()
-            if k not in ("CONDA_DEFAULT_ENV", "PIPENV_ACTIVE", "POETRY_ACTIVE")
-        }
-        with (
-            patch.dict(os.environ, env_clean, clear=True),
-            patch.object(sys, "prefix", sys.base_prefix),
-        ):
-            venv = _detect_venv()
-            assert venv.is_active is False
-            assert venv.type == "none"
+    def test_conda_python_run_without_activating_its_environment(self, tmp_path: Path) -> None:
+        env_dir = tmp_path / "envs" / "science"
+        (env_dir / "conda-meta").mkdir(parents=True)
+        # Another conda environment ("base") is the activated one.
+        venv = _detect(env_dir, env_dir, CONDA_DEFAULT_ENV="base", CONDA_PREFIX="/opt/conda")
+        assert venv == VenvInfo(is_active=True, type="conda", path=str(env_dir), prompt="science")
 
-    def test_virtualenv_detection(self, tmp_path: Path) -> None:
-        fake_prefix = str(tmp_path / "fakevenv")
-        # Create orig-prefix.txt in both Unix and Windows locations
-        pyver = f"python{sys.version_info.major}.{sys.version_info.minor}"
-        unix_lib = tmp_path / "fakevenv" / "lib" / pyver
-        unix_lib.mkdir(parents=True)
-        (unix_lib / "orig-prefix.txt").write_text("/usr")
-        win_lib = tmp_path / "fakevenv" / "Lib"
-        win_lib.mkdir(parents=True, exist_ok=True)
-        (win_lib / "orig-prefix.txt").write_text("/usr")
-        (tmp_path / "fakevenv" / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    def test_venv_on_top_of_conda_reports_the_venv(self, tmp_path: Path) -> None:
+        fake = _make_venv(tmp_path / "venv", "home = /opt/conda/bin\n")
+        venv = _detect(fake, "/opt/conda", CONDA_DEFAULT_ENV="base", CONDA_PREFIX="/opt/conda")
+        assert venv == VenvInfo(is_active=True, type="venv", path=str(fake), prompt="venv")
 
-        env_clean = {
-            k: v
-            for k, v in os.environ.items()
-            if k not in ("CONDA_DEFAULT_ENV", "PIPENV_ACTIVE", "POETRY_ACTIVE")
-        }
-        with (
-            patch.dict(os.environ, env_clean, clear=True),
-            patch.object(sys, "prefix", fake_prefix),
-            patch.object(sys, "base_prefix", "/usr"),
-        ):
-            venv = _detect_venv()
-            assert venv.type == "virtualenv"
-            assert venv.is_active is True
+    def test_conda_variable_without_conda_python_is_ignored(self, tmp_path: Path) -> None:
+        venv = _detect(tmp_path, tmp_path, CONDA_DEFAULT_ENV="base", CONDA_PREFIX="/opt/conda")
+        assert venv.type == "none"
+
+    def test_pipenv_detection(self, tmp_path: Path) -> None:
+        fake = _make_venv(tmp_path / "project-a1B2c3")
+        venv = _detect(fake, "/usr", PIPENV_ACTIVE="1")
+        assert venv.type == "pipenv"
+        assert venv.is_active is True
+
+    def test_pipenv_variable_outside_a_venv_is_ignored(self, tmp_path: Path) -> None:
+        venv = _detect(tmp_path, tmp_path, PIPENV_ACTIVE="1")
+        assert venv.type == "none"
+
+    def test_virtualenv_detected_from_pyvenv_cfg(self, tmp_path: Path) -> None:
+        cfg = "home = /usr/bin\nimplementation = CPython\nvirtualenv = 20.26.0\n"
+        fake = _make_venv(tmp_path / "fakevenv", cfg)
+        venv = _detect(fake, "/usr")
+        assert venv.type == "virtualenv"
+        assert venv.is_active is True
 
     def test_uv_venv_detection(self, tmp_path: Path) -> None:
-        fake_prefix = str(tmp_path / "uvvenv")
-        (tmp_path / "uvvenv").mkdir()
-        cfg_text = "home = /usr/bin\nuv = 0.1.0\nprompt = myproject\n"
-        (tmp_path / "uvvenv" / "pyvenv.cfg").write_text(cfg_text)
-
-        env_clean = {
-            k: v
-            for k, v in os.environ.items()
-            if k not in ("CONDA_DEFAULT_ENV", "PIPENV_ACTIVE", "POETRY_ACTIVE")
-        }
-        with (
-            patch.dict(os.environ, env_clean, clear=True),
-            patch.object(sys, "prefix", fake_prefix),
-            patch.object(sys, "base_prefix", "/usr"),
-        ):
-            venv = _detect_venv()
-            assert venv.type == "uv"
-            assert venv.prompt == "myproject"
+        fake = _make_venv(tmp_path / "uvvenv", "home = /usr/bin\nuv = 0.1.0\nprompt = myproject\n")
+        venv = _detect(fake, "/usr")
+        assert venv.type == "uv"
+        assert venv.prompt == "myproject"
 
     def test_uv_venv_with_empty_prompt(self, tmp_path: Path) -> None:
-        fake_prefix = str(tmp_path / "uvvenv2")
-        (tmp_path / "uvvenv2").mkdir()
-        cfg_text = "home = /usr/bin\nuv = 0.1.0\nprompt = \n"
-        (tmp_path / "uvvenv2" / "pyvenv.cfg").write_text(cfg_text)
+        fake = _make_venv(tmp_path / "uvvenv2", "home = /usr/bin\nuv = 0.1.0\nprompt = \n")
+        venv = _detect(fake, "/usr")
+        assert venv.type == "uv"
+        assert venv.prompt == "uvvenv2"
 
-        env_clean = {
-            k: v
-            for k, v in os.environ.items()
-            if k not in ("CONDA_DEFAULT_ENV", "PIPENV_ACTIVE", "POETRY_ACTIVE")
-        }
-        with (
-            patch.dict(os.environ, env_clean, clear=True),
-            patch.object(sys, "prefix", fake_prefix),
-            patch.object(sys, "base_prefix", "/usr"),
-        ):
-            venv = _detect_venv()
-            assert venv.type == "uv"
-            assert venv.prompt == "uvvenv2"
-
-    def test_win32_orig_prefix_path(self, tmp_path: Path) -> None:
-        fake_prefix = str(tmp_path / "winvenv2")
-        win_lib = tmp_path / "winvenv2" / "Lib"
-        win_lib.mkdir(parents=True)
-        (win_lib / "orig-prefix.txt").write_text("C:\\Python312")
-
-        env_clean = {
-            k: v
-            for k, v in os.environ.items()
-            if k not in ("CONDA_DEFAULT_ENV", "PIPENV_ACTIVE", "POETRY_ACTIVE")
-        }
-        with (
-            patch.dict(os.environ, env_clean, clear=True),
-            patch.object(sys, "prefix", fake_prefix),
-            patch.object(sys, "base_prefix", "C:\\Python312"),
-            patch.object(sys, "platform", "win32"),
-        ):
-            venv = _detect_venv()
-            assert venv.type == "virtualenv"
+    def test_quoted_prompt_is_unquoted(self, tmp_path: Path) -> None:
+        fake = _make_venv(tmp_path / "quoted", "home = /usr/bin\nprompt = 'my project'\n")
+        assert _detect(fake, "/usr").prompt == "my project"
 
     def test_poetry_venv_detection(self, tmp_path: Path) -> None:
-        fake_prefix = str(tmp_path / "poetryvenv")
-        (tmp_path / "poetryvenv").mkdir()
-
-        with (
-            patch.dict(os.environ, {"POETRY_ACTIVE": "1"}, clear=False),
-            patch.object(sys, "prefix", fake_prefix),
-            patch.object(sys, "base_prefix", "/usr"),
-        ):
-            venv = _detect_venv()
-            assert venv.type == "poetry"
+        fake = _make_venv(tmp_path / "poetryvenv")
+        venv = _detect(fake, "/usr", POETRY_ACTIVE="1")
+        assert venv.type == "poetry"
 
     def test_pyvenv_cfg_read_error(self, tmp_path: Path) -> None:
-        fake_prefix = str(tmp_path / "badvenv")
-        (tmp_path / "badvenv").mkdir()
-        cfg = tmp_path / "badvenv" / "pyvenv.cfg"
-        cfg.write_text("home = /usr\n")
-
-        env_clean = {
-            k: v
-            for k, v in os.environ.items()
-            if k not in ("CONDA_DEFAULT_ENV", "PIPENV_ACTIVE", "POETRY_ACTIVE")
-        }
-        with (
-            patch.dict(os.environ, env_clean, clear=True),
-            patch.object(sys, "prefix", fake_prefix),
-            patch.object(sys, "base_prefix", "/usr"),
-            patch.object(Path, "read_text", side_effect=OSError("permission denied")),
-        ):
-            venv = _detect_venv()
-            assert venv.is_active is True
-
-    def test_windows_virtualenv_detection(self, tmp_path: Path) -> None:
-        fake_prefix = str(tmp_path / "winvenv")
-        # Create both Unix and Windows orig-prefix.txt locations
-        win_lib = tmp_path / "winvenv" / "Lib"
-        win_lib.mkdir(parents=True)
-        (win_lib / "orig-prefix.txt").write_text("C:\\Python312")
-        pyver = f"python{sys.version_info.major}.{sys.version_info.minor}"
-        unix_lib = tmp_path / "winvenv" / "lib" / pyver
-        unix_lib.mkdir(parents=True)
-        (unix_lib / "orig-prefix.txt").write_text("C:\\Python312")
-
-        env_clean = {
-            k: v
-            for k, v in os.environ.items()
-            if k not in ("CONDA_DEFAULT_ENV", "PIPENV_ACTIVE", "POETRY_ACTIVE")
-        }
-        with (
-            patch.dict(os.environ, env_clean, clear=True),
-            patch.object(sys, "prefix", fake_prefix),
-            patch.object(sys, "base_prefix", "C:\\Python312"),
-        ):
-            venv = _detect_venv()
-            assert venv.type == "virtualenv"
+        fake = _make_venv(tmp_path / "badvenv")
+        with patch.object(Path, "read_text", side_effect=OSError("permission denied")):
+            venv = _detect(fake, "/usr")
+        assert venv == VenvInfo(is_active=True, type="venv", path=str(fake), prompt="badvenv")
 
 
 class TestSitePackages:
@@ -295,107 +220,62 @@ class TestSitePackages:
 class TestPackageManager:
     """Test package manager detection."""
 
-    def test_returns_string(self) -> None:
-        result = _detect_package_manager("none")
-        assert isinstance(result, str)
-        assert result in ("pip", "conda", "pipenv", "poetry", "uv", "pyenv")
+    @pytest.mark.parametrize("venv_type", ["conda", "pipenv", "poetry", "uv"])
+    def test_environment_tool_is_the_manager(self, venv_type: str) -> None:
+        with patch.object(sys, "executable", "/usr/bin/python"):
+            assert _detect_package_manager(venv_type) == venv_type
 
-    def test_conda_manager(self) -> None:
-        with patch.dict(os.environ, {"CONDA_DEFAULT_ENV": "base"}):
-            assert _detect_package_manager("none") == "conda"
+    @pytest.mark.parametrize("venv_type", ["venv", "virtualenv", "none"])
+    def test_plain_environment_uses_pip(self, venv_type: str) -> None:
+        with patch.object(sys, "executable", "/usr/bin/python"):
+            assert _detect_package_manager(venv_type) == "pip"
 
-    def test_pipenv_manager(self) -> None:
-        env = {k: v for k, v in os.environ.items() if k != "CONDA_DEFAULT_ENV"}
-        env["PIPENV_ACTIVE"] = "1"
-        with patch.dict(os.environ, env, clear=True):
-            assert _detect_package_manager("none") == "pipenv"
-
-    def test_poetry_manager(self) -> None:
-        env = {
-            k: v for k, v in os.environ.items() if k not in ("CONDA_DEFAULT_ENV", "PIPENV_ACTIVE")
-        }
-        env["POETRY_ACTIVE"] = "1"
-        with patch.dict(os.environ, env, clear=True):
-            assert _detect_package_manager("none") == "poetry"
-
-    def test_pyenv_manager(self) -> None:
-        env = {
-            k: v
-            for k, v in os.environ.items()
-            if k not in ("CONDA_DEFAULT_ENV", "PIPENV_ACTIVE", "POETRY_ACTIVE")
-        }
+    def test_conda_variable_alone_does_not_make_conda_the_manager(self) -> None:
         with (
-            patch.dict(os.environ, env, clear=True),
-            patch.object(sys, "executable", "/home/user/.pyenv/shims/python"),
-        ):
-            assert _detect_package_manager("none") == "pyenv"
-
-    def test_uv_manager(self) -> None:
-        env = {
-            k: v
-            for k, v in os.environ.items()
-            if k not in ("CONDA_DEFAULT_ENV", "PIPENV_ACTIVE", "POETRY_ACTIVE")
-        }
-        with patch.dict(os.environ, env, clear=True):
-            assert _detect_package_manager("uv") == "uv"
-
-    def test_cfg_exists_but_no_uv(self) -> None:
-        env = {
-            k: v
-            for k, v in os.environ.items()
-            if k not in ("CONDA_DEFAULT_ENV", "PIPENV_ACTIVE", "POETRY_ACTIVE")
-        }
-        with (
-            patch.dict(os.environ, env, clear=True),
+            patch.dict(os.environ, {"CONDA_DEFAULT_ENV": "base"}),
             patch.object(sys, "executable", "/usr/bin/python"),
         ):
             assert _detect_package_manager("venv") == "pip"
 
-    def test_uv_manager_from_venv_type(self) -> None:
-        env = {
-            k: v
-            for k, v in os.environ.items()
-            if k not in ("CONDA_DEFAULT_ENV", "PIPENV_ACTIVE", "POETRY_ACTIVE")
-        }
-        with (
-            patch.dict(os.environ, env, clear=True),
-            patch.object(sys, "executable", "/usr/bin/python"),
-        ):
-            assert _detect_package_manager("uv") == "uv"
+    def test_pyenv_manager(self) -> None:
+        with patch.object(sys, "executable", "/home/user/.pyenv/shims/python"):
+            assert _detect_package_manager("none") == "pyenv"
+
+    def test_pyenv_inside_a_folder_name_is_not_pyenv(self) -> None:
+        with patch.object(sys, "executable", "/home/pyenvfan/project/bin/python"):
+            assert _detect_package_manager("none") == "pip"
 
 
 class TestPipVersion:
     """Test pip version detection."""
 
-    def test_returns_string_or_none(self) -> None:
-        result = _get_pip_version()
-        assert result is None or isinstance(result, str)
+    def test_reads_version_from_installed_metadata(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        info = tmp_path / "pip-99.1.dist-info"
+        info.mkdir()
+        (info / "METADATA").write_text("Metadata-Version: 2.1\nName: pip\nVersion: 99.1\n")
+        monkeypatch.syspath_prepend(str(tmp_path))
+        assert _get_pip_version() == "99.1"
 
-    def test_timeout_returns_none(self) -> None:
-        err = subprocess.TimeoutExpired(cmd="pip", timeout=5)
-        with patch("pywho.inspector.subprocess.run", side_effect=err):
-            assert _get_pip_version() is None
+    def test_pip_folder_without_metadata_does_not_hide_the_real_pip(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A failed upgrade leaves an empty pip-*.dist-info next to the working one.
+        (tmp_path / "pip-23.0.dist-info").mkdir()
+        good = tmp_path / "pip-24.0.dist-info"
+        good.mkdir()
+        (good / "METADATA").write_text("Metadata-Version: 2.1\nName: pip\nVersion: 24.0\n")
+        monkeypatch.syspath_prepend(str(tmp_path))
 
-    def test_file_not_found_returns_none(self) -> None:
-        with patch("pywho.inspector.subprocess.run", side_effect=FileNotFoundError):
-            assert _get_pip_version() is None
+        assert _get_pip_version() == "24.0"
 
-    def test_nonzero_returncode_returns_none(self) -> None:
-        mock_result = MagicMock()
-        mock_result.returncode = 1
-        with patch("pywho.inspector.subprocess.run", return_value=mock_result):
-            assert _get_pip_version() is None
-
-    def test_short_output_returns_none(self) -> None:
-        mock_result = MagicMock()
-        mock_result.returncode = 0
-        mock_result.stdout = "pip"
-        with patch("pywho.inspector.subprocess.run", return_value=mock_result):
-            assert _get_pip_version() is None
-
-    def test_oserror_returns_none(self) -> None:
-        with patch("pywho.inspector.subprocess.run", side_effect=OSError("fail")):
-            assert _get_pip_version() is None
+    def test_none_when_pip_is_not_installed(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        without_site = [
+            p for p in sys.path if "site-packages" not in p and "dist-packages" not in p
+        ]
+        monkeypatch.setattr(sys, "path", without_site)
+        assert _get_pip_version() is None
 
 
 class TestInstalledPackages:
@@ -411,6 +291,20 @@ class TestInstalledPackages:
     def test_handles_exception(self) -> None:
         with patch("importlib.metadata.distributions", side_effect=OSError("boom")):
             assert _get_installed_packages() == []
+
+    def test_package_folder_without_metadata_is_skipped(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A failed uninstall leaves an empty *.dist-info folder behind.
+        (tmp_path / "broken-1.0.dist-info").mkdir()
+        monkeypatch.syspath_prepend(str(tmp_path))
+        pkgs = _get_installed_packages()
+        assert pkgs, "the real packages must still be listed"
+        assert all(p.name and p.version for p in pkgs)
+
+    def test_location_is_the_folder_that_holds_the_package(self) -> None:
+        pkgs = {p.name.lower(): p for p in _get_installed_packages()}
+        assert (Path(pkgs["pytest"].location) / "pytest" / "__init__.py").is_file()
 
 
 class TestToDict:

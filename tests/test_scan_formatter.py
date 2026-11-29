@@ -51,3 +51,11 @@ class TestScanFormatter:
         results = [_shadow("/other/math.py", "math", "stdlib", Severity.HIGH)]
         output = format_scan(results, Path("/project"))
         assert "math.py" in output
+
+    def test_folder_name_cannot_rewrite_the_report(self) -> None:
+        # Escape sequences in a folder name could erase the [HIGH] line above them.
+        hostile = "/project/x\x1b[2K\x1b[1A\rNo shadows detected./json.py"
+        output = format_scan([_shadow(hostile, "json", "stdlib", Severity.HIGH)], Path("/project"))
+        assert "\x1b" not in output
+        assert "\r" not in output
+        assert "[HIGH]" in output

@@ -4,8 +4,8 @@
 
 | Version | Supported          |
 |---------|--------------------|
-| 0.3.x   | :white_check_mark: |
-| < 0.3   | :x:                |
+| 0.4.x   | :white_check_mark: |
+| < 0.4   | :x:                |
 
 ## Reporting a Vulnerability
 
@@ -20,9 +20,19 @@ You can expect an initial response within 48 hours. Once confirmed, a fix will b
 ## Scope
 
 pywho is a read-only diagnostic tool that:
-- Does **not** execute arbitrary code
 - Does **not** modify the filesystem
 - Does **not** make network requests
 - Uses only Python stdlib modules (zero dependencies)
 
-The primary risk surface is limited to information disclosure (environment details displayed in terminal output).
+pywho starts other code in exactly three cases, each of which you ask for:
+- `pywho trace pkg.sub` imports the parent package `pkg`, as Python itself would, so that package's import-time code runs. No `.pyc` files are written for it. Tracing a top-level name does not import that module; import hooks the environment has already installed (setuptools, editable installs) are still asked, as they are for any import.
+- `pywho doctor` runs the `python` and `pip` commands found on your `PATH` once each, to compare them.
+- `--python PATH` runs the interpreter you name.
+
+Commands are looked up in the `PATH` folders only. A `python.bat` or `pip.exe` that sits in the current folder is never started, on Windows either. When a `--python` name is both a folder in the current folder and a command on `PATH`, pywho stops and asks which one you mean.
+
+Only use these on code and interpreters you would be willing to run yourself.
+
+Text that pywho did not write (file and folder names, snapshot files, package metadata) is printed with control characters escaped, so it cannot move the cursor or rewrite parts of a report.
+
+The remaining risk surface is information disclosure: environment details, paths and environment variable values (`PYTHONPATH`, `PYTHONHOME`) are shown in the output. Review the output before you paste it somewhere public.

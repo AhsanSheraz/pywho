@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from pywho._terminal import BOLD, DIM, GREEN, RED, WHITE, YELLOW
+from pywho._terminal import BOLD, DIM, GREEN, RED, WHITE, YELLOW, clean
 from pywho._terminal import colorize as _c
 from pywho.scanner import Severity, ShadowResult
 
@@ -40,7 +40,7 @@ def format_scan(results: list[ShadowResult], root: Path) -> str:
         else:
             tag = _c("MEDIUM", BOLD + YELLOW)
 
-        lines.append(f"  [{tag}] {rel}")
+        lines.append(f"  [{tag}] {clean(rel)}")
         lines.append(f"         {_c(result.description, DIM)}")
 
     lines.append("")
