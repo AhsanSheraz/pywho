@@ -413,6 +413,18 @@ class TestProvidedBy:
 
         assert [p.name for p in trace_import("fakemod_xyz").provided_by] == ["fakemod-xyz"]
 
+    @pytest.mark.skipif(os.name == "nt", reason="linked install layouts are POSIX only")
+    def test_package_linked_into_site_packages(self, tmp_path: Path, fake_site: Path) -> None:
+        # Homebrew, Nix and stow keep the files in a tree of their own and link them in.
+        store = tmp_path / "Cellar" / "fakemod" / "1.0" / "lib" / "site-packages"
+        (store / "fakemod_xyz").mkdir(parents=True)
+        (store / "fakemod_xyz" / "__init__.py").write_text("")
+        info = fake_dist(store, "fakemod-xyz", "1.0", record=("fakemod_xyz/__init__.py,,",))
+        (fake_site / "fakemod_xyz").symlink_to(store / "fakemod_xyz")
+        (fake_site / info.name).symlink_to(info)
+
+        assert [p.name for p in trace_import("fakemod_xyz").provided_by] == ["fakemod-xyz"]
+
     def test_to_dict_lists_the_providers(self, fake_site: Path) -> None:
         (fake_site / "fakemod_xyz.py").write_text("")
         fake_dist(fake_site, "fakemod-xyz", "1.0", record=("fakemod_xyz.py,,",), installer="pip")

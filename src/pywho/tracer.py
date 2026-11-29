@@ -377,8 +377,14 @@ def _find_providers(top_level: str, resolved_path: str) -> list[ProvidingPackage
     # Slow to import (about a fifth of pywho's start-up), and only this lookup needs it.
     import importlib.metadata
 
-    target = norm_path(resolved_path)
-    # RECORD keeps the case the files were installed with; norm_path lower-cases on Windows.
+    def as_written(path: str) -> str:
+        return os.path.normcase(os.path.abspath(path))
+
+    # The resolved file in two spellings: with links followed, and as the import system
+    # wrote it. A package that is linked into site-packages (Homebrew, Nix, stow) sits in
+    # its install folder only in the second.
+    spellings = [(spell(resolved_path), spell) for spell in (norm_path, as_written)]
+    # RECORD keeps the case the files were installed with; both spellings lower-case on Windows.
     flags = re.MULTILINE | (re.IGNORECASE if os.name == "nt" else 0)
     # install folder -> pattern for the resolved file's RECORD line (None: file not in it)
     record_line: dict[str, re.Pattern[str] | None] = {}
@@ -399,13 +405,13 @@ def _find_providers(top_level: str, resolved_path: str) -> list[ProvidingPackage
 
         location = str(dist.locate_file(""))
         if location not in record_line:
-            base = norm_path(location) + os.sep
-            relative = target[len(base) :].replace(os.sep, "/")
-            record_line[location] = (
-                re.compile(rf"^{re.escape(relative)}[,/]", flags)
-                if target.startswith(base)
-                else None
-            )
+            record_line[location] = None
+            for target, spell in spellings:
+                base = spell(location) + os.sep
+                if target.startswith(base):
+                    relative = target[len(base) :].replace(os.sep, "/")
+                    record_line[location] = re.compile(rf"^{re.escape(relative)}[,/]", flags)
+                    break
         pattern = record_line[location]
         if pattern is None:
             continue

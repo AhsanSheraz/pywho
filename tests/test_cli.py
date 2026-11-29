@@ -8,6 +8,7 @@ import os
 import pathlib
 import subprocess
 import sys
+import sysconfig
 import venv
 from typing import TYPE_CHECKING
 from unittest.mock import patch
@@ -329,7 +330,14 @@ class TestCLIPythonFlag:
         assert data["venv"]["type"] == "venv"
         # Nothing from the environment pywho itself lives in may leak into the report.
         assert data["packages"] == []
-        own_folders = {os.path.dirname(pywho.__file__), os.path.dirname(sys.executable)}
+        # Not the folder of sys.executable: without a virtual environment (CI) that is the
+        # base Python, and Windows lists that folder on the sys.path of every environment.
+        package_folder = os.path.dirname(pywho.__file__)
+        own_folders = {
+            package_folder,
+            os.path.dirname(package_folder),
+            sysconfig.get_path("purelib"),
+        }
         for entry in data["paths"]["sys_path"]:
             assert not any(same_path(entry, folder) for folder in own_folders)
 
@@ -446,6 +454,22 @@ class TestCLIPythonFlag:
         interpreter.write_text("")
 
         assert _find_python(str(tmp_path)) == str(interpreter)
+
+    def test_relative_interpreter_path_is_made_absolute(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Windows refuses to start "env/Scripts/python.exe" as written when the hardening
+        # variable NoDefaultCurrentDirectoryInExePath is set. A full path always starts.
+        layout = ("Scripts", "python.exe") if os.name == "nt" else ("bin", "python")
+        interpreter = (tmp_path / "env").joinpath(*layout)
+        interpreter.parent.mkdir(parents=True)
+        interpreter.write_text("")
+        monkeypatch.chdir(tmp_path)
+
+        found = _find_python("/".join(("env", *layout)))
+
+        assert os.path.isabs(found)
+        assert os.path.samefile(found, interpreter)
 
 
 def _snapshot(folder: Path, name: str, version: str, encoding: str = "utf-8") -> str:

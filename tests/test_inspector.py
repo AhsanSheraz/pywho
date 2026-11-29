@@ -216,6 +216,21 @@ class TestSitePackages:
             result = _get_site_packages()
             assert isinstance(result, list)
 
+    def test_user_site_that_python_does_not_use_is_left_out(self, tmp_path: Path) -> None:
+        # In a virtual environment the folder can exist while Python ignores it.
+        with (
+            patch.object(site, "getusersitepackages", return_value=str(tmp_path)),
+            patch.object(site, "ENABLE_USER_SITE", False),
+        ):
+            assert str(tmp_path) not in _get_site_packages()
+
+    def test_user_site_that_python_uses_is_listed(self, tmp_path: Path) -> None:
+        with (
+            patch.object(site, "getusersitepackages", return_value=str(tmp_path)),
+            patch.object(site, "ENABLE_USER_SITE", True),
+        ):
+            assert str(tmp_path) in _get_site_packages()
+
 
 class TestPackageManager:
     """Test package manager detection."""

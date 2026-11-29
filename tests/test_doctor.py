@@ -247,7 +247,8 @@ class TestShellPath:
         assert path == os.pathsep.join(entries)
 
     def test_other_first_entry_is_kept(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        entries = [os.path.join(os.sep, "usr", "bin"), os.path.dirname(sys.executable)]
+        # Not /usr/bin: a system Python lives there, and then it is the entry to drop.
+        entries = [os.path.join(os.sep, "no", "such", "folder"), os.path.dirname(sys.executable)]
 
         path = self._path(monkeypatch, entries, UV="/home/dev/.local/bin/uv")
 
@@ -285,9 +286,18 @@ class TestSysPathCheck:
         assert result.status == Status.WARN
         assert result.details == [gone]
 
-    def test_missing_stdlib_zip_is_normal(self, tmp_path: Path) -> None:
+    # free-threaded builds add "t", Windows debug builds "_d"
+    @pytest.mark.parametrize("name", ["python312.zip", "python314t.zip", "python313_d.zip"])
+    def test_missing_stdlib_zip_is_normal(self, tmp_path: Path, name: str) -> None:
         # Every Python lists pythonXY.zip; almost no install has that file.
-        assert _statuses(_check_sys_path([str(tmp_path / "python312.zip")])) == [Status.OK]
+        assert _statuses(_check_sys_path([str(tmp_path / name)])) == [Status.OK]
+
+    def test_editable_install_marker_is_not_a_missing_folder(self) -> None:
+        # setuptools puts this name on sys.path for an editable install. A path hook reads
+        # it; it never was a folder.
+        marker = "__editable__.acme_tools-1.0.finder.__path_hook__"
+
+        assert _statuses(_check_sys_path([marker])) == [Status.OK]
 
 
 class TestPackagesCheck:

@@ -61,7 +61,8 @@ _TIMEOUT = 10  # seconds a command on PATH gets to answer
 # "pip 24.0 from /path/to/site-packages/pip (python 3.12)"
 _PIP_VERSION = re.compile(r"^pip \S+ from (.+) \(python (\d+\.\d+)\)\s*$", re.MULTILINE)
 # Every Python lists pythonXY.zip on sys.path; almost no install has that file.
-_STDLIB_ZIP = re.compile(r"python\d+\.zip$")
+# Free-threaded builds name it pythonXYt.zip, Windows debug builds pythonXY_d.zip.
+_STDLIB_ZIP = re.compile(r"python\d+t?(_d)?\.zip$")
 
 
 def shell_path() -> str | None:
@@ -205,7 +206,15 @@ def _check_env_vars(environ: Mapping[str, str]) -> list[CheckResult]:
 
 def _check_sys_path(entries: list[str]) -> list[CheckResult]:
     """Folders Python was told to search but that do not exist."""
-    missing = [e for e in entries if e and not os.path.exists(e) and not _STDLIB_ZIP.search(e)]
+    missing = [
+        e
+        for e in entries
+        if e
+        and not os.path.exists(e)
+        and not _STDLIB_ZIP.search(e)
+        # the marker setuptools adds for an editable install: read by a path hook, no folder
+        and not e.endswith(".__path_hook__")
+    ]
     if not missing:
         return [CheckResult("sys-path", Status.OK, "Every sys.path entry exists.")]
     return [

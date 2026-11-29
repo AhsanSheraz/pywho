@@ -50,6 +50,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - The package `location` pointed one folder above `site-packages`.
 - A local file shadowing a package installed in `dist-packages` (Debian, Ubuntu) was not reported.
 - Namespace packages were shown as `NOT FOUND`.
+- The report listed the user site-packages folder inside a virtual environment, where Python does not use it.
 - `pywho --version` reported 0.3.3 in the 0.3.4 release.
 - `python -m pywho` imported project files named like the modules pywho itself uses (`json.py`, `enum.py`) and crashed in exactly the folders it is meant to diagnose. It now keeps the current folder out of its own imports; as a result the report's `sys.path` no longer starts with that folder in module mode.
 - pyenv detection matched any path that merely contained "pyenv".

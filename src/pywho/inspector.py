@@ -158,7 +158,8 @@ def _get_site_packages() -> list[str]:
     with contextlib.suppress(AttributeError):
         dirs.extend(site.getsitepackages())
     user_site = site.getusersitepackages()
-    if isinstance(user_site, str) and os.path.isdir(user_site):
+    # Python ignores the user site inside a virtual environment; the folder can still exist.
+    if site.ENABLE_USER_SITE and isinstance(user_site, str) and os.path.isdir(user_site):
         dirs.append(user_site)
     return dirs
 

@@ -273,7 +273,10 @@ def _find_python(value: str) -> str:
         found = in_folder or on_path
     if found is None:
         raise LookupError(f"no Python interpreter found at '{value}'.")
-    return found
+    # A full path: Windows can refuse to start a relative one written with "/" (when
+    # NoDefaultCurrentDirectoryInExePath is set). abspath follows no links, so a virtual
+    # environment's python stays that environment's python.
+    return os.path.abspath(found)
 
 
 def _run_in_python(python: str, args: argparse.Namespace) -> int:
