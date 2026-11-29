@@ -44,6 +44,17 @@ def _statuses(results: list[CheckResult]) -> list[Status]:
     return [r.status for r in results]
 
 
+def _pretend_locale_encoding(monkeypatch: pytest.MonkeyPatch, encoding: str) -> None:
+    """Make Python report *encoding* as the encoding of the user's locale."""
+    monkeypatch.setattr(locale, "getpreferredencoding", lambda do_setlocale=True: "utf-8")
+    # Python 3.11+ has getencoding(): the locale's real encoding, which UTF-8 mode (the
+    # default from 3.15 on) does not change. Older versions only have the call above.
+    if hasattr(locale, "getencoding"):
+        monkeypatch.setattr(locale, "getencoding", lambda: encoding)
+    else:
+        monkeypatch.setattr(locale, "getpreferredencoding", lambda do_setlocale=True: encoding)
+
+
 class TestVenvCheck:
     """An activated virtual environment must be the Python that is running."""
 
@@ -382,7 +393,7 @@ class TestPthFilesCheck:
         source = tmp_path / "José" / "src"
         source.mkdir(parents=True)
         (tmp_path / "editable.pth").write_bytes(str(source).encode("cp1252") + b"\n")
-        monkeypatch.setattr(locale, "getpreferredencoding", lambda do_setlocale=True: "cp1252")
+        _pretend_locale_encoding(monkeypatch, "cp1252")
 
         assert _statuses(_check_pth_files([str(tmp_path)])) == [Status.OK]
 
@@ -394,7 +405,7 @@ class TestPthFilesCheck:
         source = tmp_path / "José" / "src"
         source.mkdir(parents=True)
         (tmp_path / "editable.pth").write_bytes(str(source).encode("utf-8") + b"\n")
-        monkeypatch.setattr(locale, "getpreferredencoding", lambda do_setlocale=True: "cp1252")
+        _pretend_locale_encoding(monkeypatch, "cp1252")
 
         expected = Status.OK if sys.version_info >= (3, 12, 4) else Status.WARN
         assert _statuses(_check_pth_files([str(tmp_path)])) == [expected]

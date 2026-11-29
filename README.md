@@ -74,7 +74,7 @@ For one-off usage without installing anything into the project:
 uvx pywho --python .venv
 ```
 
-> **Note:** `uvx pywho`, `pipx run pywho` and `uv run --with pywho pywho` all run pywho inside a separate, temporary environment. Without `--python` they describe that environment, not your project. See [Inspecting Another Interpreter](#inspecting-another-interpreter).
+> **Note:** `uvx pywho`, `pipx run pywho` and `uv run --with pywho pywho` all run pywho inside a separate, temporary environment, and on their own they describe that environment, not your project. Use `uvx` or `pipx run` together with `--python`. See [Inspecting Another Interpreter](#inspecting-another-interpreter).
 
 ## Why pywho?
 

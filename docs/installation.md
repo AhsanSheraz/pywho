@@ -27,7 +27,7 @@ python -m pywho
 
 ## Use one install for every project
 
-`uvx pywho`, `pipx run pywho` and `uv run --with pywho pywho` all run pywho inside a separate, temporary environment. On their own they describe that environment, not your project. Point pywho at the project with `--python`:
+`uvx pywho`, `pipx run pywho` and `uv run --with pywho pywho` all run pywho inside a separate, temporary environment. On their own they describe that environment, not your project. With `uvx` or `pipx run`, point pywho at the project with `--python`:
 
 ```bash
 uvx pywho --python .venv

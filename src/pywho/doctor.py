@@ -290,7 +290,11 @@ def _decode_pth(raw: bytes) -> str:
             return raw.decode("utf-8-sig")
         except UnicodeDecodeError:
             pass
-    return raw.decode(locale.getpreferredencoding(False), errors="replace")
+    # The locale's real encoding: getencoding() (3.11+) is what Python itself uses here,
+    # and UTF-8 mode, the default from 3.15 on, does not change its answer.
+    get_encoding = getattr(locale, "getencoding", None)
+    encoding = get_encoding() if get_encoding else locale.getpreferredencoding(False)
+    return raw.decode(encoding, errors="replace")
 
 
 def _check_pth_files(site_dirs: list[str]) -> list[CheckResult]:
