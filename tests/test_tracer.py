@@ -413,6 +413,20 @@ class TestProvidedBy:
 
         assert [p.name for p in trace_import("fakemod_xyz").provided_by] == ["fakemod-xyz"]
 
+    def test_module_listed_after_other_files_in_record(self, fake_site: Path) -> None:
+        (fake_site / "fakemod_xyz.py").write_text("")
+        record = ("../../bin/some-tool,,", "fakemod_xyz.py,sha256=abc,0")
+        fake_dist(fake_site, "late-entry", "1.0", record=record)
+
+        assert [p.name for p in trace_import("fakemod_xyz").provided_by] == ["late-entry"]
+
+    def test_module_with_capital_letters_finds_its_distribution(self, fake_site: Path) -> None:
+        # Like PIL, OpenSSL or IPython. Paths are compared lower-cased on Windows.
+        (fake_site / "FakeMod_XYZ.py").write_text("")
+        fake_dist(fake_site, "fakemod-xyz", "1.0", record=("FakeMod_XYZ.py,,",))
+
+        assert [p.name for p in trace_import("FakeMod_XYZ").provided_by] == ["fakemod-xyz"]
+
     @pytest.mark.skipif(os.name == "nt", reason="linked install layouts are POSIX only")
     def test_package_linked_into_site_packages(self, tmp_path: Path, fake_site: Path) -> None:
         # Homebrew, Nix and stow keep the files in a tree of their own and link them in.

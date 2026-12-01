@@ -262,7 +262,9 @@ def _find_python(value: str) -> str:
         found = in_folder or as_file
     else:
         on_path = which(value)
-        if in_folder and on_path:
+        # Only a name that reads as an interpreter (python3, pypy3, py) is in doubt. For
+        # `env` or `test` the command on PATH is no Python: the user means the folder.
+        if in_folder and on_path and value.lower().startswith("py"):
             # The folder may have been put there by the project, and the command may not
             # be what the user meant. Starting either on a guess would be wrong.
             folder = os.path.join(os.curdir, value)

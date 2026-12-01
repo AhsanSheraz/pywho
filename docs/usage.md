@@ -221,13 +221,19 @@ pywho --python python3 doctor
 pywho trace requests --python ../other-project/.venv
 ```
 
-The value can be an interpreter, a command on PATH, or a virtual environment folder. A name that is both a folder in the current folder and a command on PATH is refused: write `./name` for the folder or give the full path of the command. pywho runs the command inside that interpreter and does not need to be installed there, so one global install can inspect every project:
+The value can be an interpreter, a command on PATH, or a virtual environment folder. pywho runs the command inside that interpreter and does not need to be installed there, so one global install can inspect every project:
 
 ```bash
 uvx pywho --python .venv
 ```
 
 The target must be Python 3.10 or newer. pywho's own environment never appears in the report.
+
+How a name without a path separator is read:
+
+- A virtual environment folder of that name in the current folder is used (`env`, `.venv`).
+- Otherwise it is a command on PATH. A program file in the current folder is never started this way: write `./python.exe` to run one.
+- A name that reads as an interpreter command (it starts with `py`, such as `python3`) and is both a folder here and a command on PATH is refused. Write `./python3` for the folder or give the full path of the command.
 
 ## Exit codes
 

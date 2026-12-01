@@ -21,8 +21,8 @@ class TestScanFormatter:
     """Test terminal formatting of scan results."""
 
     def test_format_no_shadows(self) -> None:
-        output = format_scan([], Path("/project"))
-        assert "No shadows detected" in output
+        # The whole text: the blank lines around the message must stay line breaks.
+        assert format_scan([], Path("/project")) == "\n  No shadows detected.\n"
 
     def test_format_high_severity(self) -> None:
         results = [_shadow("/project/math.py", "math", "stdlib", Severity.HIGH)]

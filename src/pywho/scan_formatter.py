@@ -15,7 +15,8 @@ if TYPE_CHECKING:
 def format_scan(results: list[ShadowResult], root: Path) -> str:
     """Format scan results for terminal display."""
     if not results:
-        return _c("\n  No shadows detected.\n", GREEN)
+        # Line breaks stay outside: colorize() escapes every control character it is given.
+        return "\n" + _c("  No shadows detected.", GREEN) + "\n"
 
     lines: list[str] = []
     high = sum(1 for r in results if r.severity == Severity.HIGH)

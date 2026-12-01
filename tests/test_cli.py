@@ -40,6 +40,12 @@ class TestCLI:
         assert "venv" in data
         assert "paths" in data
 
+    def test_json_report_lists_packages_only_when_asked(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        assert main(["--json", "--no-pip"]) == 0
+        assert json.loads(capsys.readouterr().out)["packages"] == []
+
     def test_json_with_packages(self, capsys: pytest.CaptureFixture[str]) -> None:
         main(["--json", "--packages"])
         captured = capsys.readouterr()
@@ -345,6 +351,65 @@ class TestCLIPythonFlag:
         assert main(["trace", "os", "--json", "--python", sys.executable]) == 0
         assert json.loads(capfd.readouterr().out)["module_name"] == "os"
 
+    @pytest.mark.parametrize(
+        "command", [["trace", "os"], ["scan", "."], ["doctor"], ["diff", "a.json", "b.json"]]
+    )
+    def test_flag_before_the_subcommand_is_used(
+        self, command: list[str], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # An interpreter that does not exist: only a run that used the flag can end this way.
+        assert main(["--python", "/nonexistent/python-xyz", *command]) == 2
+        assert "python-xyz" in capsys.readouterr().err
+
+    def test_target_interpreter_sees_the_callers_environment(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path / "activated-elsewhere"))
+
+        assert main(["--python", sys.executable, "doctor", "--json"]) == 1
+
+        data = json.loads(capfd.readouterr().out)
+        assert [check["status"] for check in data if check["name"] == "venv"] == ["fail"]
+
+    def test_target_interpreter_gets_the_path_of_the_users_shell(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seen: dict[str, str] = {}
+
+        def fake_call(command: list[str], env: dict[str, str]) -> int:
+            seen.update(env)
+            return 0
+
+        monkeypatch.setattr("pywho.cli.shell_path", lambda: "PATH-OF-THE-SHELL")
+        monkeypatch.setattr(subprocess, "call", fake_call)
+
+        assert main(["--python", sys.executable]) == 0
+        assert seen["PATH"] == "PATH-OF-THE-SHELL"
+
+    def test_target_interpreter_writes_no_bytecode_for_pywho(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
+        monkeypatch.setenv("PYTHONPYCACHEPREFIX", str(tmp_path / "pyc"))
+
+        assert main(["--python", sys.executable, "--json", "--no-pip"]) == 0
+
+        assert [p for p in (tmp_path / "pyc").rglob("*.pyc") if "pywho" in p.parts] == []
+
+    def test_python_older_than_3_10_is_refused(self) -> None:
+        bootstrap = str(pathlib.Path(pywho.__file__).with_name("_bootstrap.py"))
+        code = (
+            "import runpy, sys; sys.version_info = (3, 9, 18, 'final', 0); "
+            "runpy.run_path(sys.argv[1], run_name='__main__')"
+        )
+
+        result = subprocess.run(
+            [sys.executable, "-c", code, bootstrap], capture_output=True, text=True, timeout=60
+        )
+
+        assert result.returncode == 2
+        assert "needs Python 3.10 or newer; this interpreter is 3.9" in result.stderr
+
     def test_exit_code_of_the_command_is_kept(
         self, tmp_path: Path, capfd: pytest.CaptureFixture[str]
     ) -> None:
@@ -441,6 +506,21 @@ class TestCLIPythonFlag:
         error = capsys.readouterr().err
         assert "folder" in error
         assert "PATH" in error
+
+    def test_environment_folder_named_like_another_command_is_used(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # `env` is a usual name for a virtual environment, and /usr/bin/env is on every
+        # Unix PATH. That command is no interpreter, so the folder is what the user means.
+        layout = ("Scripts", "python.exe") if os.name == "nt" else ("bin", "python")
+        interpreter = (tmp_path / "project" / "env").joinpath(*layout)
+        interpreter.parent.mkdir(parents=True)
+        interpreter.write_text("")
+        fake_command(tmp_path / "bin", "env", prints="not a python")
+        monkeypatch.chdir(tmp_path / "project")
+        monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+
+        assert os.path.samefile(_find_python("env"), interpreter)
 
     @pytest.mark.parametrize(
         "layout",

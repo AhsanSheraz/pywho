@@ -474,6 +474,75 @@ class TestRunDoctor:
         assert "disk went away" in failed.summary
         assert {"venv", "packages"} <= {r.name for r in results}
 
+    @pytest.fixture
+    def quiet_commands(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Skip the check that starts the real `python` and `pip`."""
+        monkeypatch.setattr("pywho.doctor._check_commands", lambda *args: [])
+
+    def test_venv_check_compares_the_activated_environment_with_the_running_python(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, quiet_commands: None
+    ) -> None:
+        monkeypatch.setattr(sys, "prefix", str(tmp_path))
+
+        monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path))
+        assert [r.status for r in run_doctor() if r.name == "venv"] == [Status.OK]
+
+        monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path / "other"))
+        assert [r.status for r in run_doctor() if r.name == "venv"] == [Status.FAIL]
+
+    def test_commands_check_looks_on_the_path_of_the_users_shell(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("pywho.doctor.shell_path", lambda: str(tmp_path))  # an empty folder
+
+        [result] = [r for r in run_doctor() if r.name == "commands"]
+
+        assert result.summary == "No python command was found on PATH."
+
+    def test_sys_path_check_gets_the_real_sys_path(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, quiet_commands: None
+    ) -> None:
+        monkeypatch.syspath_prepend(str(tmp_path / "missing"))
+
+        [result] = [r for r in run_doctor() if r.name == "sys-path"]
+
+        assert result.status == Status.WARN
+        assert str(tmp_path / "missing") in result.details
+
+    def test_packages_check_gets_the_real_sys_path(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, quiet_commands: None
+    ) -> None:
+        broken = tmp_path / "broken-1.0.dist-info"
+        broken.mkdir()
+        monkeypatch.syspath_prepend(str(tmp_path))
+
+        found = [r for r in run_doctor() if r.name == "packages"]
+
+        assert any(str(broken) in r.details for r in found)
+
+    def test_pth_check_gets_the_site_folders(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, quiet_commands: None
+    ) -> None:
+        (tmp_path / "stale.pth").write_text("gone_folder\n")
+        monkeypatch.setattr(site, "getsitepackages", lambda: [str(tmp_path)])
+
+        found = [r for r in run_doctor() if r.name == "pth-files"]
+
+        assert any(r.status == Status.WARN for r in found)
+
+    def test_externally_managed_marker_counts_only_outside_a_virtual_environment(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, quiet_commands: None
+    ) -> None:
+        (tmp_path / "EXTERNALLY-MANAGED").write_text("[externally-managed]\n")
+        monkeypatch.setattr(sysconfig, "get_path", lambda name: str(tmp_path))
+        monkeypatch.setattr(sys, "base_prefix", str(tmp_path / "base"))
+
+        monkeypatch.setattr(sys, "prefix", str(tmp_path / "venv"))
+        assert "externally-managed" not in {r.name for r in run_doctor()}
+
+        monkeypatch.setattr(sys, "prefix", str(tmp_path / "base"))
+        assert "externally-managed" in {r.name for r in run_doctor()}
+
     def test_available_from_the_top_level_package(self) -> None:
         assert pywho.run_doctor is run_doctor
         assert pywho.CheckResult is CheckResult

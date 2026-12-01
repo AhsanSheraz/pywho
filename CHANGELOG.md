@@ -21,7 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ### Security
 
 - File and folder names, snapshot values and package metadata are printed with control characters escaped. A crafted name can no longer move the cursor and rewrite or hide lines of a report.
-- `python`, `pip` and a `--python` name are looked up in the `PATH` folders only. On Windows a file of that name in the current folder is no longer picked up.
+- `python`, `pip` and a `--python` name are looked up in the `PATH` folders only. On Windows a file of that name in the current folder is no longer picked up; write `./python.exe` to run one. A `--python` name that starts with `py` and is both a folder here and a command on `PATH` is refused instead of guessed.
 - `pywho trace pkg.sub` no longer leaves `__pycache__` folders in the traced project.
 
 ### Changed

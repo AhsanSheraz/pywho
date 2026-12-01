@@ -52,7 +52,9 @@ def fake_command(
     if os.name == "nt":
         arguments = extra or "%*"
         body = f'@"{runs}" {arguments}' if runs else f"@echo {prints}"
-        (folder / f"{name}.cmd").write_text(body + "\n")
+        # cmd.exe reads a path it must run in the OEM code page; an echoed line is passed
+        # on byte for byte, and pywho reads it as UTF-8.
+        (folder / f"{name}.cmd").write_text(body + "\n", encoding="oem" if runs else "utf-8")
     else:
         arguments = extra or '"$@"'
         body = f'exec "{runs}" {arguments}' if runs else f"echo '{prints}'"
