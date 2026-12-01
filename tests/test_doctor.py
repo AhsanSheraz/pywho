@@ -556,3 +556,19 @@ class TestRunDoctor:
             "summary": "wrong Python",
             "details": ["a", "b"],
         }
+
+
+class TestUnusualFiles:
+    """Things on disk that are not what their names promise."""
+
+    def test_python_command_that_cannot_start_is_a_warning(self, tmp_path: Path) -> None:
+        broken = tmp_path / ("python.exe" if os.name == "nt" else "python")
+        broken.write_bytes(b"\x00 this is not a program")
+        broken.chmod(0o755)
+
+        assert _statuses(_check_commands(str(tmp_path), sys.prefix)) == [Status.WARN]
+
+    def test_folder_named_like_a_pth_file_is_skipped(self, tmp_path: Path) -> None:
+        (tmp_path / "odd.pth").mkdir()
+
+        assert _statuses(_check_pth_files([str(tmp_path)])) == [Status.OK]

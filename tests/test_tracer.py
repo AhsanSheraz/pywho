@@ -15,6 +15,7 @@ from pywho.tracer import (
     PathSearchEntry,
     ProvidingPackage,
     SearchResult,
+    _candidate_in,
     _classify_module,
     _detect_shadows,
     _find_candidates_on_path,
@@ -803,3 +804,17 @@ class TestFindCandidates:
             (tmp_path / f"fakemod{ext}").write_text("")
             entries = _find_candidates_on_path("fakemod", [str(tmp_path)])
             assert any(e.result == SearchResult.FOUND for e in entries)
+
+
+class TestUnreadableFiles:
+    """Folders and metadata that cannot be read are skipped, never raised."""
+
+    def test_folder_that_cannot_be_listed_has_no_candidate(self, tmp_path: Path) -> None:
+        assert _candidate_in(str(tmp_path / "missing"), "json") is None
+
+    def test_record_that_is_not_text_is_skipped(self, fake_site: Path) -> None:
+        (fake_site / "fakemod_xyz.py").write_text("")
+        info = fake_dist(fake_site, "fakemod-xyz", "1.0", record=())
+        (info / "RECORD").write_bytes(b"fakemod_xyz.py,,\n\xff\xfe broken\n")
+
+        assert trace_import("fakemod_xyz").provided_by == []

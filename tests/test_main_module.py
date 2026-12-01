@@ -94,3 +94,23 @@ class TestMainModule:
 
         assert result.returncode == 1, result.stderr
         assert "shadows stdlib module 'colorsys'" in result.stdout
+
+
+class TestEntryPoints:
+    """The `__main__` blocks, run in this process so coverage sees them."""
+
+    def test_module_runs_the_cli(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        import runpy
+
+        monkeypatch.setattr(sys, "argv", ["pywho", "--version"])
+
+        with pytest.raises(SystemExit, match="0"):
+            runpy.run_module("pywho", run_name="__main__", alter_sys=False)
+        assert capsys.readouterr().out.startswith("pywho ")
+
+    def test_bootstrap_does_nothing_when_imported(self) -> None:
+        import pywho._bootstrap  # its work is guarded by __name__ == "__main__"
+
+        assert pywho._bootstrap.__name__ == "pywho._bootstrap"

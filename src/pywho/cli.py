@@ -315,7 +315,3 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _run_in_python(python, args)
 
     return _dispatch(args)
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

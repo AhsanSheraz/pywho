@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING
 
-from pywho._paths import same_path, which
+from pywho._paths import norm_path, same_path, which
 from tests.helpers import fake_command
 
 if TYPE_CHECKING:
@@ -93,3 +93,17 @@ class TestSamePath:
     def test_missing_value_is_never_the_same(self, tmp_path: Path) -> None:
         assert same_path(None, str(tmp_path)) is False
         assert same_path("", "") is False
+
+
+class TestNormPath:
+    """Paths are compared in one canonical spelling."""
+
+    def test_path_that_cannot_be_resolved_is_still_compared(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def gone(path: str) -> str:
+            raise OSError("the current folder no longer exists")
+
+        monkeypatch.setattr(os.path, "realpath", gone)
+
+        assert norm_path("Some/Folder") == os.path.normcase("Some/Folder")
