@@ -25,10 +25,9 @@ def _section(title: str) -> str:
     return f"\n{_c(f'  {title}', BOLD + CYAN)}"
 
 
-def _kv(key: str, value: str, indent: int = 4) -> str:
+def _kv(key: str, value: str, color: str = GREEN) -> str:
     """Format a key-value pair."""
-    pad = " " * indent
-    return f"{pad}{_c(key + ':', WHITE)} {_c(value, GREEN)}"
+    return f"    {_c(key + ':', WHITE)} {_c(value, color)}"
 
 
 def format_report(report: EnvironmentReport, *, show_packages: bool = False) -> str:
@@ -67,14 +66,14 @@ def format_report(report: EnvironmentReport, *, show_packages: bool = False) -> 
     lines.append(_section("Virtual Environment"))
     if report.venv.is_active:
         vtype = report.venv.type
-        lines.append(_kv("Active", _c("Yes", GREEN)))
+        lines.append(_kv("Active", "Yes"))
         lines.append(_kv("Type", vtype))
         if report.venv.path:
             lines.append(_kv("Path", report.venv.path))
         if report.venv.prompt:
             lines.append(_kv("Prompt", report.venv.prompt))
     else:
-        lines.append(_kv("Active", _c("No (system Python)", YELLOW)))
+        lines.append(_kv("Active", "No (system Python)", YELLOW))
 
     # Paths section
     lines.append(_section("Paths"))

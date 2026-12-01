@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from pywho._terminal import BOLD, DIM, GREEN, RED, WHITE, YELLOW
+from pywho._terminal import BOLD, DIM, GREEN, RED, WHITE, YELLOW, clean
 from pywho._terminal import colorize as _c
 from pywho.scanner import Severity, ShadowResult
 
@@ -15,7 +15,8 @@ if TYPE_CHECKING:
 def format_scan(results: list[ShadowResult], root: Path) -> str:
     """Format scan results for terminal display."""
     if not results:
-        return _c("\n  No shadows detected.\n", GREEN)
+        # Line breaks stay outside: colorize() escapes every control character it is given.
+        return "\n" + _c("  No shadows detected.", GREEN) + "\n"
 
     lines: list[str] = []
     high = sum(1 for r in results if r.severity == Severity.HIGH)
@@ -40,7 +41,7 @@ def format_scan(results: list[ShadowResult], root: Path) -> str:
         else:
             tag = _c("MEDIUM", BOLD + YELLOW)
 
-        lines.append(f"  [{tag}] {rel}")
+        lines.append(f"  [{tag}] {clean(rel)}")
         lines.append(f"         {_c(result.description, DIM)}")
 
     lines.append("")

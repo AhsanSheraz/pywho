@@ -21,8 +21,8 @@ class TestScanFormatter:
     """Test terminal formatting of scan results."""
 
     def test_format_no_shadows(self) -> None:
-        output = format_scan([], Path("/project"))
-        assert "No shadows detected" in output
+        # The whole text: the blank lines around the message must stay line breaks.
+        assert format_scan([], Path("/project")) == "\n  No shadows detected.\n"
 
     def test_format_high_severity(self) -> None:
         results = [_shadow("/project/math.py", "math", "stdlib", Severity.HIGH)]
@@ -51,3 +51,11 @@ class TestScanFormatter:
         results = [_shadow("/other/math.py", "math", "stdlib", Severity.HIGH)]
         output = format_scan(results, Path("/project"))
         assert "math.py" in output
+
+    def test_folder_name_cannot_rewrite_the_report(self) -> None:
+        # Escape sequences in a folder name could erase the [HIGH] line above them.
+        hostile = "/project/x\x1b[2K\x1b[1A\rNo shadows detected./json.py"
+        output = format_scan([_shadow(hostile, "json", "stdlib", Severity.HIGH)], Path("/project"))
+        assert "\x1b" not in output
+        assert "\r" not in output
+        assert "[HIGH]" in output

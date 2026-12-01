@@ -17,22 +17,24 @@ pip install pywho
 uv add --dev pywho
 ```
 
-For one-off usage without changing project dependencies:
-
-```bash
-uv run --with pywho pywho
-```
-
 ## Run as module
 
-If you prefer not to install, you can run pywho directly:
+After installing, pywho can also be run as a module:
 
 ```bash
 python -m pywho
 ```
 
-!!! warning "Why not `uvx pywho`?"
-    `uvx` runs tools inside an ephemeral sandbox environment. This means `pywho` would report that temporary environment instead of your actual project environment. Use `uv add --dev pywho` for regular project use, or `uv run --with pywho pywho` for one-off checks.
+## Use one install for every project
+
+`uvx pywho`, `pipx run pywho` and `uv run --with pywho pywho` all run pywho inside a separate, temporary environment. On their own they describe that environment, not your project. With `uvx` or `pipx run`, point pywho at the project with `--python`:
+
+```bash
+uvx pywho --python .venv
+pipx run pywho --python .venv doctor
+```
+
+`--python` takes an interpreter, a command on PATH, or a virtual environment folder. pywho does not need to be installed in the target, which must be Python 3.10 or newer.
 
 ## From source
 

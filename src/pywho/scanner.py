@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import importlib.util
+import importlib.machinery
 import os
+import site
+import sys
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-
-from pywho._stdlib import get_stdlib_names
 
 
 class Severity(Enum):
@@ -32,6 +32,16 @@ class ShadowResult:
         if self.severity == Severity.HIGH:
             return f"shadows stdlib module '{self.module_name}'"
         return f"shadows installed package '{self.module_name}'"
+
+    def to_dict(self) -> dict[str, object]:
+        """Serialize to a JSON-compatible dictionary."""
+        return {
+            "path": str(self.path),
+            "module": self.module_name,
+            "shadows": self.shadows,
+            "severity": self.severity.value,
+            "description": self.description,
+        }
 
 
 # Files that are common project files, not intended as importable modules
@@ -70,21 +80,25 @@ _EXCLUDE_DIRS: frozenset[str] = frozenset(
 )
 
 
-def _is_installed_package(name: str) -> bool:
-    """Check if a name corresponds to an installed third-party package."""
-    try:
-        spec = importlib.util.find_spec(name)
-        if spec is None:
-            return False
-        origin = spec.origin or ""
-        # Exclude stdlib
-        stdlib_path = os.path.dirname(os.__file__)
-        if origin.startswith(stdlib_path) and "site-packages" not in origin:
-            return False
-        # Exclude builtins and frozen
-        return origin not in ("built-in", "frozen")
-    except (ModuleNotFoundError, ValueError):
-        return False
+def _site_dirs() -> list[str]:
+    """Folders that hold the packages installed for this interpreter."""
+    dirs = site.getsitepackages()
+    if site.ENABLE_USER_SITE:
+        dirs.append(site.getusersitepackages())
+    # On Windows the list also names the install folder itself; no package lives there.
+    roots = {os.path.normcase(sys.prefix), os.path.normcase(sys.base_prefix)}
+    return [d for d in dirs if os.path.normcase(d) not in roots]
+
+
+def _is_installed_package(name: str, site_dirs: list[str] | None = None) -> bool:
+    """Check if a name can be imported from a site-packages folder.
+
+    Only those folders are searched, never ``sys.path``: a project file that is itself
+    importable (current folder on the path, editable install) must not shadow itself.
+    """
+    if site_dirs is None:
+        site_dirs = _site_dirs()
+    return importlib.machinery.PathFinder.find_spec(name, site_dirs) is not None
 
 
 def _walk_python_files(root: Path, exclude_dirs: frozenset[str]) -> list[Path]:
@@ -122,7 +136,7 @@ def scan_path(
     if ignore_names is None:
         ignore_names = _IGNORE_NAMES
 
-    stdlib = get_stdlib_names()
+    site_dirs = _site_dirs() if check_installed else []
     results: list[ShadowResult] = []
 
     if root.is_file():
@@ -139,10 +153,12 @@ def scan_path(
 
         if module_name in ignore_names:
             continue
+        if not module_name.isidentifier():
+            continue  # "my-script" or "notes.v2" cannot be imported, so cannot shadow
         if module_name.startswith("_") and module_name != "_thread":
             continue
 
-        if module_name in stdlib:
+        if module_name in sys.stdlib_module_names:
             results.append(
                 ShadowResult(
                     path=filepath,
@@ -151,7 +167,7 @@ def scan_path(
                     severity=Severity.HIGH,
                 )
             )
-        elif check_installed and _is_installed_package(module_name):
+        elif check_installed and _is_installed_package(module_name, site_dirs):
             results.append(
                 ShadowResult(
                     path=filepath,
@@ -161,5 +177,5 @@ def scan_path(
                 )
             )
 
-    results.sort(key=lambda r: (r.severity.value, r.module_name))
+    results.sort(key=lambda r: (r.severity is not Severity.HIGH, r.module_name))
     return results

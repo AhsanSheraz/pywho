@@ -11,10 +11,9 @@ from pywho._terminal import (
     RED,
     WHITE,
     YELLOW,
+    clean,
 )
-from pywho._terminal import (
-    colorize as _c,
-)
+from pywho._terminal import colorize as _c
 from pywho.tracer import ModuleType, SearchResult, TraceReport
 
 
@@ -40,6 +39,8 @@ def format_trace(report: TraceReport) -> str:
         lines.append(f"    {_c('Resolved to:', WHITE)} {_c(report.resolved_path, GREEN)}")
     else:
         lines.append(f"    {_c('Resolved to:', WHITE)} {_c('NOT FOUND', RED)}")
+    if report.error:
+        lines.append(f"    {_c('Reason:', WHITE)}      {_c(report.error, RED)}")
 
     # Module type
     type_color = {
@@ -56,10 +57,16 @@ def format_trace(report: TraceReport) -> str:
     color = type_color.get(report.module_type, WHITE)
     lines.append(f"    {_c('Module type:', WHITE)} {_c(mtype, color)}")
 
-    # Cached
-    cached_str = "Yes (in sys.modules)" if report.is_cached else "No"
-    cached_color = GREEN if report.is_cached else DIM
-    lines.append(f"    {_c('Cached:', WHITE)}      {_c(cached_str, cached_color)}")
+    # Installed distribution(s) the module belongs to
+    for i, package in enumerate(report.provided_by):
+        details = [f"installed by {package.installer}"] if package.installer else []
+        if package.required_by:
+            shown = ", ".join(package.required_by[:5])
+            extra = len(package.required_by) - 5
+            details.append(f"required by {shown}" + (f" and {extra} more" if extra > 0 else ""))
+        label = "Package:" if i == 0 else "        "
+        text = f"{package.name} {package.version}" + (f" ({'; '.join(details)})" if details else "")
+        lines.append(f"    {_c(label, WHITE)}     {_c(text, GREEN)}")
 
     # Submodule
     if report.submodule_of:
@@ -69,9 +76,9 @@ def format_trace(report: TraceReport) -> str:
     if report.search_log:
         lines.append("")
         lines.append(f"    {_c('Search order:', BOLD + WHITE)}")
-        for i, entry in enumerate(report.search_log):
-            idx = _c(f"[{i}]", DIM)
-            path = entry.path
+        for entry in report.search_log:
+            idx = _c(f"[{entry.index}]", DIM)  # the entry's real position in sys.path
+            path = clean(entry.path)
 
             if entry.result == SearchResult.FOUND:
                 status = _c("FOUND", BOLD + GREEN)

@@ -2,17 +2,18 @@
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from typing import TYPE_CHECKING
 
-from pywho._stdlib import get_stdlib_names
 from pywho.scanner import (
     Severity,
     ShadowResult,
     _is_installed_package,
     scan_path,
 )
+
+if TYPE_CHECKING:
+    import pytest
 
 
 def _create_file(directory: Path, name: str, content: str = "") -> Path:
@@ -147,23 +148,20 @@ class TestShadowResult:
         )
         assert "installed" in r.description
 
-
-class TestStdlibNames:
-    """Test stdlib name detection."""
-
-    def test_stdlib_names_fallback(self) -> None:
-        """Test the 3.9 fallback when sys.stdlib_module_names doesn't exist."""
-        saved = getattr(sys, "stdlib_module_names", None)
-        try:
-            if hasattr(sys, "stdlib_module_names"):
-                delattr(sys, "stdlib_module_names")
-            names = get_stdlib_names()
-            assert "os" in names
-            assert "json" in names
-            assert "math" in names
-        finally:
-            if saved is not None:
-                sys.stdlib_module_names = saved  # type: ignore[attr-defined]
+    def test_to_dict(self) -> None:
+        r = ShadowResult(
+            path=Path("math.py"),
+            module_name="math",
+            shadows="stdlib",
+            severity=Severity.HIGH,
+        )
+        assert r.to_dict() == {
+            "path": "math.py",
+            "module": "math",
+            "shadows": "stdlib",
+            "severity": "high",
+            "description": "shadows stdlib module 'math'",
+        }
 
 
 class TestIsInstalledPackage:
@@ -181,15 +179,12 @@ class TestIsInstalledPackage:
     def test_builtin_module_not_detected(self) -> None:
         assert _is_installed_package("sys") is False
 
-    def test_value_error_returns_false(self) -> None:
-        with patch("pywho.scanner.importlib.util.find_spec", side_effect=ValueError("bad")):
-            assert _is_installed_package("badmod") is False
-
-    def test_frozen_module_not_detected(self) -> None:
-        mock_spec = MagicMock()
-        mock_spec.origin = "frozen"
-        with patch("pywho.scanner.importlib.util.find_spec", return_value=mock_spec):
-            assert _is_installed_package("_frozen") is False
+    def test_module_that_is_only_on_sys_path_is_not_installed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _create_file(tmp_path, "localonly_helpers_xyz.py")
+        monkeypatch.syspath_prepend(str(tmp_path))
+        assert _is_installed_package("localonly_helpers_xyz") is False
 
 
 class TestScanPathOptions:
@@ -240,3 +235,26 @@ class TestInstalledPackageShadow:
         installed = [r for r in results if r.severity == Severity.MEDIUM]
         assert len(installed) >= 1
         assert any(r.module_name == "pytest" for r in installed)
+
+    def test_project_file_on_sys_path_does_not_shadow_itself(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # `python -m pywho scan .` and editable installs put the project on sys.path.
+        _create_file(tmp_path, "localonly_helpers_xyz.py")
+        monkeypatch.syspath_prepend(str(tmp_path))
+        assert scan_path(tmp_path) == []
+
+    def test_file_name_that_cannot_be_imported_is_skipped(self, tmp_path: Path) -> None:
+        # "notes.pytest" is not a module name, so it cannot hide the pytest package.
+        _create_file(tmp_path, "notes.pytest.py")
+        _create_file(tmp_path, "my-script.py")
+        assert scan_path(tmp_path) == []
+
+    def test_stdlib_shadows_are_listed_before_installed_ones(self, tmp_path: Path) -> None:
+        _create_file(tmp_path, "pytest.py")
+        _create_file(tmp_path, "zipfile.py")
+        results = scan_path(tmp_path)
+        assert [(r.module_name, r.severity) for r in results] == [
+            ("zipfile", Severity.HIGH),
+            ("pytest", Severity.MEDIUM),
+        ]
